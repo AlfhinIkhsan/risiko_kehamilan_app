@@ -453,14 +453,7 @@ if page == "\u2139\uFE0F Tentang Aplikasi":
                 """
             )
 
-            st.markdown("#### \u2728 Catatan")
-            st.markdown(
-                """
-                - Klasifikasi berbasis pola data historis (rule-based scoring)
-                - Cocok untuk simulasi skrining awal risiko kehamilan dan studi
-                  perbandingan performa algoritma klasifikasi
-                """
-            )
+            
 
             st.markdown("---")
             st.markdown(
