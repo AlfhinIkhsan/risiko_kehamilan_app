@@ -652,11 +652,7 @@ else:
 # 4. Evaluasi Model — tab per model + Perbandingan + Feature Importance + Learning Curve
 # ----------------------------------------------------------------------------
 st.markdown('<h3 class="section-header">\u2699\uFE0F 3. Evaluasi Model</h3>', unsafe_allow_html=True)
-st.caption(
-    "Evaluasi dihitung dari data uji (test set) & cross-validation pada notebook. "
-    "Kelas **High Risk** jumlahnya sangat sedikit (\u224856 dari 525 data), jadi anggap "
-    "metrik pada kelas ini sebagai indikasi awal, bukan bukti kuat."
-)
+
 
 tab_names = MODEL_ORDER + [
     "Perbandingan",
@@ -802,15 +798,6 @@ with tabs[len(MODEL_ORDER) + 1]:
 # ----- Tab tambahan: Learning Curve -----
 with tabs[len(MODEL_ORDER) + 2]:
     st.markdown("**\U0001F4C8 Learning Curve (Training vs Validation F1-macro)**")
-    st.caption(
-        "Menunjukkan bagaimana skor F1-macro berubah seiring bertambahnya jumlah sampel "
-        "training, dibandingkan dengan skor validasi (cross-validation). Gap besar & konstan "
-        "antara kurva training dan validation mengindikasikan overfitting; bila kurva validation "
-        "masih naik seiring data bertambah, model masih bisa diperbaiki dengan menambah data, "
-        "bukan hanya dengan regularisasi. Learning curve ini tidak menggantikan catatan reliabilitas "
-        "recall kelas High Risk di atas, karena isu lebar interval kepercayaan itu murni soal "
-        "jumlah sampel, bukan soal kompleksitas model."
-    )
     if learning_curve_data is not None:
         lc_tabs = st.tabs(MODEL_ORDER)
         for lc_tab, name in zip(lc_tabs, MODEL_ORDER):
