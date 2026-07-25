@@ -1,0 +1,15 @@
+venv311/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.streamlit/secrets.toml
+.streamlit/cache/
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp

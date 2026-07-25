@@ -1,0 +1,4 @@
+Model,CV F1-macro (mean),CV F1-macro (std),Best Params
+Logistic Regression,0.7237818021646248,0.05053344644090923,"{'clf__C': 10, 'select__k': 'all'}"
+Random Forest,0.8613920880165963,0.044494743399135867,"{'clf__max_depth': 4, 'clf__max_features': 'sqrt', 'clf__max_samples': 0.9, 'clf__min_samples_leaf': 5, 'clf__min_samples_split': 20, 'clf__n_estimators': 100}"
+SVM,0.7347078745092498,0.04516376963363091,"{'clf__C': 1, 'clf__gamma': 'scale', 'clf__kernel': 'rbf'}"
