@@ -369,6 +369,61 @@ def plot_learning_curve(lc: dict, model_name: str):
     return fig
 
 
+# ----------------------------------------------------------------------------
+# TAMBAHAN: Tampilan Manusiawi untuk Kontribusi Fitur SHAP
+# ----------------------------------------------------------------------------
+# Kolom "Jarak Kehamilan" di-encode jadi dummy/one-hot (pd.get_dummies,
+# drop_first=True) saat training, sehingga muncul sebagai 2 kolom terpisah
+# di feature_columns (mis. "Jarak_Kehamilan_Kategori_Hamil Pertama" dan
+# "Jarak_Kehamilan_Kategori_>2 Tahun"), dengan satu kategori (alfabetis
+# pertama) dijadikan baseline yang tidak dapat kolom sendiri.
+JARAK_KEHAMILAN_OPTIONS = ["Hamil Pertama", "<2 Tahun", ">2 Tahun"]
+JARAK_KEHAMILAN_PREFIX = "Jarak_Kehamilan_Kategori_"
+JARAK_KEHAMILAN_BASELINE = sorted(JARAK_KEHAMILAN_OPTIONS)[0]  # "<2 Tahun"
+
+
+def build_display_contrib_df(feature_columns, feature_shap_values, input_row: pd.Series):
+    """
+    Menggabungkan kolom dummy/one-hot kategorikal (mis. hasil pd.get_dummies
+    pada Jarak_Kehamilan_Kategori) menjadi satu baris per variabel asli, agar
+    tidak muncul dobel dan nilainya ditampilkan sebagai kategori aslinya
+    (mis. "<2 Tahun"), bukan angka 0/1 mentah yang membingungkan.
+    """
+    raw_df = pd.DataFrame({"Fitur": feature_columns, "Kontribusi": feature_shap_values})
+
+    def group_key(fitur):
+        if fitur.startswith(JARAK_KEHAMILAN_PREFIX):
+            return "Jarak_Kehamilan_Kategori"
+        return fitur
+
+    raw_df["_group"] = raw_df["Fitur"].apply(group_key)
+    grouped = raw_df.groupby("_group", as_index=False)["Kontribusi"].sum()
+
+    rows = []
+    for _, g in grouped.iterrows():
+        group_key_val = g["_group"]
+        kontribusi = g["Kontribusi"]
+        if group_key_val == "Jarak_Kehamilan_Kategori":
+            nama_tampilan = "Jarak Kehamilan"
+            dummy_cols = [c for c in feature_columns if c.startswith(JARAK_KEHAMILAN_PREFIX)]
+            aktif = [
+                c[len(JARAK_KEHAMILAN_PREFIX):]
+                for c in dummy_cols
+                if input_row.get(c, 0) == 1
+            ]
+            kategori_aktual = aktif[0] if aktif else JARAK_KEHAMILAN_BASELINE
+            nilai_tampilan = f'"{kategori_aktual}"'
+        else:
+            nama_tampilan = group_key_val
+            val = input_row.get(group_key_val)
+            nilai_tampilan = f"{val:.2f}" if isinstance(val, (int, float, np.floating)) else str(val)
+        rows.append({"Fitur": nama_tampilan, "Nilai": nilai_tampilan, "Kontribusi": kontribusi})
+
+    display_df = pd.DataFrame(rows)
+    display_df["_abs"] = display_df["Kontribusi"].abs()
+    return display_df.sort_values("_abs", ascending=False)
+
+
 def render_classification_report_table(rep: dict, class_order):
     """Ubah dict classification_report (output_dict=True) jadi dataframe rapi."""
     rep_rows = []
@@ -393,6 +448,187 @@ def render_classification_report_table(rep: dict, class_order):
                 "Support": int(r["support"]),
             })
     return pd.DataFrame(rep_rows).set_index("Kelas")
+
+
+# ----------------------------------------------------------------------------
+# TAMBAHAN: Penjelasan Medis Berbasis Kriteria KSPR
+# ----------------------------------------------------------------------------
+def kategori_bmi(bmi: float) -> str:
+    """Sama persis dengan fungsi kategori_bmi() di notebook (Bagian 3.
+    Feature Engineering), supaya konsisten dengan cara BMI dikategorikan
+    saat rule-based labeling data training."""
+    if bmi < 18.5:
+        return "Kurus"
+    elif bmi <= 25.0:
+        return "Normal"
+    elif bmi <= 27.0:
+        return "Gemuk"
+    else:
+        return "Obesitas"
+
+
+RISK_CATEGORY_EXPLANATION = {
+    "Low Risk": {
+        "kode": "KRR \u2014 Kehamilan Risiko Rendah",
+        "penjelasan": (
+            "Tidak ditemukan faktor risiko signifikan dari kriteria KSPR pada "
+            "pemeriksaan ini. Disarankan tetap melakukan pemeriksaan ANC rutin "
+            "sesuai jadwal (minimal 6x selama kehamilan) untuk memantau "
+            "perkembangan kehamilan secara berkala."
+        ),
+    },
+    "Mid Risk": {
+        "kode": "KRT \u2014 Kehamilan Risiko Tinggi",
+        "penjelasan": (
+            "Terdapat satu atau lebih faktor risiko yang perlu diwaspadai. "
+            "Disarankan pemeriksaan ANC lebih sering dan pemantauan lebih ketat "
+            "terhadap faktor risiko yang terdeteksi. Pertimbangkan konsultasi "
+            "dengan dokter atau fasilitas kesehatan dengan kemampuan PONED "
+            "(Pelayanan Obstetri Neonatal Emergensi Dasar) untuk pemantauan lanjutan."
+        ),
+    },
+    "High Risk": {
+        "kode": "KRST \u2014 Kehamilan Risiko Sangat Tinggi",
+        "penjelasan": (
+            "Ditemukan kombinasi beberapa faktor risiko yang bermakna. Sangat "
+            "disarankan segera dirujuk ke fasilitas kesehatan dengan dokter "
+            "spesialis kebidanan (Sp.OG) untuk evaluasi dan penanganan lebih "
+            "lanjut. Persalinan sebaiknya direncanakan di fasilitas kesehatan "
+            "yang memiliki kemampuan penanganan komplikasi kehamilan/persalinan."
+        ),
+    },
+}
+
+
+def generate_medical_explanation(row: dict, kategori_bmi_pasien: str):
+    """
+    Mengecek nilai input pasien terhadap 8 kriteria risiko KSPR yang sama
+    persis dipakai saat rule-based labeling di notebook (Tabel 3.3 skripsi),
+    lalu mengembalikan list penjelasan singkat untuk tiap faktor yang terpicu.
+    """
+    penjelasan = []
+
+    umur = row["Umur Ibu"]
+    if umur <= 16:
+        penjelasan.append({
+            "faktor": "Usia Ibu (\u2264 16 tahun)",
+            "penjelasan": (
+                "Usia terlalu muda meningkatkan risiko komplikasi kehamilan "
+                "karena organ reproduksi belum sepenuhnya matang secara fisiologis."
+            ),
+        })
+    if umur >= 35:
+        penjelasan.append({
+            "faktor": "Usia Ibu (\u2265 35 tahun)",
+            "penjelasan": (
+                "Usia \u226535 tahun berkaitan dengan peningkatan risiko preeklampsia, "
+                "diabetes gestasional, dan komplikasi persalinan."
+            ),
+        })
+
+    if row.get("Jarak_Kehamilan_Kategori") == "<2 Tahun":
+        penjelasan.append({
+            "faktor": "Jarak Kehamilan (< 2 tahun)",
+            "penjelasan": (
+                "Jarak kehamilan yang terlalu dekat dapat mengurangi waktu pemulihan "
+                "tubuh ibu, meningkatkan risiko anemia dan kelahiran prematur."
+            ),
+        })
+
+    if row["Hamil ke"] >= 4:
+        penjelasan.append({
+            "faktor": "Hamil ke-\u22654 (Grande Multipara)",
+            "penjelasan": (
+                "Kehamilan ke-4 atau lebih berisiko lebih tinggi mengalami perdarahan "
+                "pasca-persalinan dan kelainan letak janin."
+            ),
+        })
+
+    if row["TB"] <= 145:
+        penjelasan.append({
+            "faktor": "Tinggi Badan \u2264 145 cm",
+            "penjelasan": (
+                "Tinggi badan ibu yang pendek berkaitan dengan risiko panggul sempit, "
+                "yang dapat menyulitkan proses persalinan normal."
+            ),
+        })
+
+    if row["HB"] < 11:
+        penjelasan.append({
+            "faktor": "HB < 11 g/dL (Anemia)",
+            "penjelasan": (
+                "Kadar hemoglobin rendah menandakan anemia, yang dapat menyebabkan "
+                "kelelahan, risiko perdarahan, dan gangguan pertumbuhan janin."
+            ),
+        })
+
+    if row["Sistolik"] >= 140 or row["Diastolik"] >= 90:
+        penjelasan.append({
+            "faktor": "Tekanan Darah Tinggi (Sistolik \u2265140 / Diastolik \u226590)",
+            "penjelasan": (
+                "Tekanan darah tinggi pada kehamilan merupakan tanda awal potensi "
+                "preeklampsia, kondisi yang perlu dipantau ketat oleh tenaga kesehatan."
+            ),
+        })
+
+    if kategori_bmi_pasien in ["Gemuk", "Obesitas"]:
+        penjelasan.append({
+            "faktor": f"BMI \u2014 Kategori {kategori_bmi_pasien}",
+            "penjelasan": (
+                "Status gizi lebih (BMI tinggi) berhubungan dengan peningkatan risiko "
+                "preeklampsia, diabetes gestasional, dan persalinan dengan tindakan."
+            ),
+        })
+
+    return penjelasan
+
+
+def render_medical_explanation_html(penjelasan: list, kategori_risiko: str) -> str:
+    """Ubah hasil generate_medical_explanation() + kategori risiko keseluruhan
+    jadi HTML untuk st.markdown(). kategori_risiko diambil dari label mayoritas
+    hasil voting ketiga model (lihat pemanggilan di bagian predict_clicked)."""
+    cat_info = RISK_CATEGORY_EXPLANATION.get(kategori_risiko)
+    cat_color = RISK_STYLE.get(kategori_risiko, {}).get("color", "#4c8bf5")
+    cat_label = RISK_STYLE.get(kategori_risiko, {}).get("label", kategori_risiko)
+
+    summary_html = ""
+    if cat_info is not None:
+        summary_html = (
+            f'<div style="margin-bottom:14px;">'
+            f'<div style="color:{cat_color}; font-weight:700; font-size:1.05rem; margin-bottom:2px;">'
+            f'{cat_label} ({cat_info["kode"]})</div>'
+            f'<div style="font-size:0.9rem; line-height:1.5;">{cat_info["penjelasan"]}</div>'
+            f'</div>'
+            f'<div class="contrib-divider"></div>'
+        )
+
+    if not penjelasan:
+        items_html = (
+            '<div class="contrib-line">\u2705 Tidak ada faktor risiko spesifik yang '
+            "terdeteksi dari kriteria KSPR pada data yang diinput.</div>"
+        )
+    else:
+        items_html = "".join(
+            f'<div class="contrib-line">\u2022 <b>{p["faktor"]}</b>: {p["penjelasan"]}</div>'
+            for p in penjelasan
+        )
+
+    disclaimer = (
+        '<div style="margin-top:12px; font-size:0.8rem; color:#9aa0a8;">'
+        "\u26A0\uFE0F Penjelasan ini bersifat edukatif berdasarkan kriteria skrining KSPR "
+        "(Kartu Skor Poedji Rochjati), <b>bukan diagnosis medis</b>. Untuk penanganan "
+        "lebih lanjut, silakan konsultasikan dengan bidan atau dokter kandungan."
+        "</div>"
+    )
+
+    return (
+        '<div class="result-box">'
+        '<div class="contrib-heading">\U0001FA7A Ringkasan & Faktor Risiko Klinis</div>'
+        f"{summary_html}"
+        f"{items_html}"
+        f"{disclaimer}"
+        "</div>"
+    )
 
 
 # ----------------------------------------------------------------------------
@@ -447,6 +683,8 @@ if page == "\u2139\uFE0F Tentang Aplikasi":
                 - Perbandingan hasil klasifikasi dari **3 model** sekaligus dalam satu tabel,
                   lengkap dengan probabilitas tiap kategori
                 - Peringatan otomatis bila ketiga model **tidak sepakat** pada satu kasus
+                - Penjelasan medis singkat berbasis kriteria KSPR untuk tiap faktor
+                  risiko yang terdeteksi pada data pasien
                 - Evaluasi tiap model: Training/Test/CV Accuracy, Selisih Train-Test,
                   Confusion Matrix, Classification Report, Feature Importance, dan Learning Curve
                 - EDA singkat: distribusi kelas target & korelasi antar fitur numerik
@@ -524,6 +762,10 @@ if predict_clicked:
         "Diastolik": diastolik,
         "BMI": bmi,
         "Jarak_Kehamilan_Kategori": jarak_kehamilan,
+        # kolom di bawah ini tidak dipakai model (sudah diringkas jadi BMI),
+        # tapi tetap disimpan di row supaya bisa dipakai penjelasan medis
+        "TB": tb,
+        "BB": bb,
     }
     input_df = pd.DataFrame([row])
     input_df = pd.get_dummies(input_df, columns=["Jarak_Kehamilan_Kategori"])
@@ -590,20 +832,15 @@ if predict_clicked:
                         values = explanation.values[0]
                         feature_shap = values[:, class_idx] if values.ndim == 2 else values
 
-                    contrib_df = pd.DataFrame({
-                        "Fitur": feature_columns,
-                        "Nilai Input": input_df[feature_columns].iloc[0].values,
-                        "Kontribusi": feature_shap,
-                    })
-                    contrib_df["_abs"] = contrib_df["Kontribusi"].abs()
-                    contrib_df = contrib_df.sort_values("_abs", ascending=False).head(6)
+                    contrib_df = build_display_contrib_df(
+                        feature_columns, feature_shap, input_df[feature_columns].iloc[0]
+                    )
+                    contrib_df = contrib_df.head(6)
 
                     for _, r in contrib_df.iterrows():
                         arah = "mendukung" if r["Kontribusi"] > 0 else "menekan dari"
-                        val = r["Nilai Input"]
-                        val_str = f"{val:.2f}" if isinstance(val, (int, float, np.floating)) else str(val)
                         contrib_html += (
-                            f'<div class="contrib-line">\u2022 <code>{r["Fitur"]}</code> = {val_str} '
+                            f'<div class="contrib-line">\u2022 <b>{r["Fitur"]}</b> = {r["Nilai"]} '
                             f'\u2192 {arah} <b style="color:{color};">{label_text}</b> '
                             f'(kekuatan: {r["_abs"]:.3f})</div>'
                         )
@@ -636,7 +873,30 @@ if predict_clicked:
         """).strip()
     st.markdown(box_html, unsafe_allow_html=True)
 
-    
+    # ------------------------------------------------------------------
+    # TAMBAHAN: Penjelasan Medis (berdasarkan kriteria KSPR)
+    # ------------------------------------------------------------------
+    st.markdown(
+        '<h3 class="section-header">\U0001FA7A Penjelasan Medis</h3>',
+        unsafe_allow_html=True,
+    )
+    kategori_bmi_pasien = kategori_bmi(bmi)
+    penjelasan_medis = generate_medical_explanation(row, kategori_bmi_pasien)
+
+    # Kategori risiko yang ditampilkan di ringkasan = label mayoritas (voting)
+    # dari ketiga model. Kalau seri (masing-masing model beda label), ambil
+    # label dengan tingkat risiko tertinggi demi prinsip kehati-hatian medis.
+    RISK_SEVERITY = {"Low Risk": 0, "Mid Risk": 1, "High Risk": 2}
+    label_counts = Counter(r["label"] for r in predictions.values())
+    max_count = max(label_counts.values())
+    tied_labels = [lbl for lbl, cnt in label_counts.items() if cnt == max_count]
+    kategori_risiko_final = max(tied_labels, key=lambda lbl: RISK_SEVERITY[lbl])
+
+    st.markdown(
+        render_medical_explanation_html(penjelasan_medis, kategori_risiko_final),
+        unsafe_allow_html=True,
+    )
+
 else:
     st.info("Isi data pemeriksaan ibu di form di atas, lalu klik **Klasifikasi Sekarang**.")
 
