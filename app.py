@@ -14,14 +14,7 @@ try:
 except ImportError:
     SHAP_AVAILABLE = False
 
-# ----------------------------------------------------------------------------
-# PENTING: fungsi ini WAJIB ada persis sama seperti di notebook (cell 33),
-# karena trained_models.pkl menyimpan pipeline SMOTE yang sampling_strategy-nya
-# berupa functools.partial(partial_smote_strategy, ratio=0.5). joblib/pickle
-# hanya menyimpan REFERENSI nama fungsi tsb (bukan isi kodenya), jadi saat
-# di-load di app.py, Python mencari fungsi bernama sama ini di modul __main__
-# (app.py) -- kalau tidak ada di sini, akan muncul:
-#   AttributeError: Can't get attribute 'partial_smote_strategy' on <module '__main__' ...>
+
 def partial_smote_strategy(y, ratio=0.5):
     """Sintesis tiap kelas minoritas hanya sampai `ratio` x jumlah kelas mayoritas
     (bukan diseimbangkan penuh ke 1:1:1). Tidak pernah mengurangi kelas (target
