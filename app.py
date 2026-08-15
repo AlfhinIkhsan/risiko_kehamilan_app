@@ -921,10 +921,6 @@ for tab, name in zip(tabs[:len(MODEL_ORDER)], MODEL_ORDER):
                 selisih_train_test = (
                     abs(train_acc - test_acc) if pd.notna(train_acc) and pd.notna(test_acc) else None
                 )
-                
-                selisih_test_cv = (
-                    abs(test_acc - cv_mean) if pd.notna(test_acc) and pd.notna(cv_mean) else None
-                )
                 perf_df = pd.DataFrame(
                     {
                         "Split": ["Training", "Test", "CV Mean (5-Fold \u00D7 3 Repeat)", "Selisih Train-Test"],
@@ -937,22 +933,6 @@ for tab, name in zip(tabs[:len(MODEL_ORDER)], MODEL_ORDER):
                     }
                 ).set_index("Split")
                 st.dataframe(perf_df, use_container_width=True)
-
-                if pd.notna(selisih_test_cv):
-                    if selisih_test_cv < 0.10:
-                        st.markdown(
-                            f'<div class="ok-box">\u2705 Generalisasi wajar &mdash; selisih Test vs CV Mean '
-                            f'{selisih_test_cv*100:.2f}% (< 10%), performa test set konsisten dengan estimasi CV.</div>',
-                            unsafe_allow_html=True,
-                        )
-                    else:
-                        st.markdown(
-                            f'<div class="warning-box">\u26A0\uFE0F Selisih Test vs CV Mean {selisih_test_cv*100:.2f}% '
-                            f'(\u2265 10%) &mdash; performa di test set cukup jauh dari estimasi CV. Bisa jadi test set '
-                            f'ini kebetulan "mudah/sulit", terutama karena kelas High Risk sampelnya sangat sedikit '
-                            f'(\u22484 di test set). Jadikan CV Mean sebagai acuan utama, bukan angka test-set tunggal.</div>',
-                            unsafe_allow_html=True,
-                        )
             else:
                 st.info(
                     "train_test_summary.csv belum ditemukan. Jalankan ulang cell export terbaru di notebook "
@@ -1092,4 +1072,4 @@ with st.expander("\U0001F517 Lihat Korelasi Antar Fitur Numerik"):
         st.info(
             "feature_correlation.csv belum ditemukan. Jalankan ulang cell export terbaru di notebook "
             "Bab 9 agar korelasi antar fitur numerik bisa ditampilkan dari data asli."
-        )
+            )
